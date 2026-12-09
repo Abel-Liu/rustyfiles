@@ -93,8 +93,12 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
     private var hoverAnchor: Int?
     /// Each row's group header, for the first row of every group (details only).
     private var groupTitles: [Int: String] = [:]
-    /// Tags and Git states of the folder shown, by name (filled when their columns are on).
-    private var tagsByName: [String: String] = [:]
+    /// Finder tags by full path; repeated display rows still share one file's metadata.
+    private var tagsByPath: [String: [String]] = [:]
+    private var tagGroupKeys: [String] = []
+    private var tagItemCount = 0
+    private var columnLoadID = 0
+    private var pendingTagRegroup = false
     private var gitByName: [String: String] = [:]
     /// The Spotlight properties of the items, for the property columns that are on.
     private var propsByName: [String: [ListColumn: String]] = [:]
@@ -280,6 +284,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         card.onLayout = { [weak self] in self?.layoutCard() }
         NotificationCenter.default.addObserver(self, selector: #selector(statusCenterChanged), name: .rfStatusCenterChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(cutChanged), name: .rfCutChanged, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(tagsChanged), name: .rfTagsChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(folderSized), name: .rfFolderSized, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(updateChanged), name: .rfUpdateChanged, object: nil)
         status.onUpdate = { Updater.restart() }
@@ -581,14 +586,17 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
     func setViewMode(_ mode: ViewMode) {
         guard mode != viewMode else { return }
         let keep = selectedRows
+        let keepPaths = groupBy == .tags ? Set(selectedURLs.map(\.path)) : nil
         let wasFocused = isFocused
         viewMode = mode
         // one layout everywhere: it becomes the default; else this folder remembers it
         if AppSettings.syncLayout { UserDefaults.standard.set(mode.rawValue, forKey: "viewMode") }
         rememberLayout()
         applyViewMode()
+        if groupBy == .tags, let folder { arrange(folder) }
         reloadItems()
-        selectRows(keep, scrollToFirst: true)
+        if let keepPaths, let folder { selectRows(rows(for: keepPaths, in: folder), scrollToFirst: true) }
+        else { selectRows(keep, scrollToFirst: true) }
         if wasFocused { focus() }
         selectionChanged()
     }
@@ -618,12 +626,19 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
     }
 
     /// The selected rows of whichever view is showing.
-    var selectedRows: IndexSet {
+    private var selectionRows: IndexSet {
         guard !card.blocksFileInteraction else { return [] }
         switch viewMode {
         case .details, .columns: return table.selectedRowIndexes
         case .tiles, .cards, .list: return IndexSet(tiles.selectionIndexPaths.map(gridRow))
         }
+    }
+
+    /// File commands act once per path, even when several tag memberships are selected.
+    var selectedRows: IndexSet {
+        let rows = selectionRows
+        guard groupBy == .tags, groupsApply, let folder else { return rows }
+        return IndexSet(TagGrouping.uniqueRows(Array(rows)) { folder.childPath(row: UInt32($0)) })
     }
 
     private func selectRows(_ rows: IndexSet, scrollToFirst: Bool) {
@@ -656,7 +671,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
 
     func invertSelection() {
         let all = IndexSet(integersIn: 0..<Int(folder?.count() ?? 0))
-        selectRows(all.subtracting(selectedRows), scrollToFirst: false)
+        selectRows(all.subtracting(selectionRows), scrollToFirst: false)
         selectionChanged()
     }
 
@@ -829,7 +844,10 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         case "groupBy":
             groupBy = AppSettings.groupBy
             rearrange()
+            if let url { loadColumnData(url) }
             rememberLayout()
+        case "tagList":
+            if groupBy == .tags { regroupTagsWhenReady() }
         case "showScrollBars":
             applyScrollBars()
         case "previewDetails":
@@ -866,6 +884,8 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         displayedFolder = folder
         self.url = url
         self.archive = archive
+        tagsByPath = [:]
+        pendingTagRegroup = false
         if isGathered != columnsGathered { rebuildColumns() }
         arrange(folder)
         hideSettings()
@@ -976,12 +996,18 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
 
     private func rearrange() {
         guard let folder else { return }
-        let keep = selectedNames
+        let keep = Set(selectedURLs.map(\.path))
         arrange(folder)
         reloadItems()
-        let rows = IndexSet(keep.compactMap { folder.rowOf(name: $0).map(Int.init) })
-        selectRows(rows, scrollToFirst: true)
+        selectRows(rows(for: keep, in: folder), scrollToFirst: true)
         selectionChanged()
+    }
+
+    private func rows(for paths: Set<String>, in folder: Folder) -> IndexSet {
+        let candidates = paths.isEmpty ? [] : (0..<Int(folder.count())).filter { row in
+            !foldedRows.contains(row) && folder.childPath(row: UInt32(row)).map(paths.contains) == true
+        }
+        return IndexSet(TagGrouping.uniqueRows(candidates) { folder.childPath(row: UInt32($0)) })
     }
 
     func sort(by col: ListColumn, ascending asc: Bool? = nil) {
@@ -1009,6 +1035,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
             groupBy = g
         }
         rearrange()
+        if let url { loadColumnData(url) }
         rememberLayout()
     }
 
@@ -1066,7 +1093,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
             status.selection = ""
             return
         }
-        let n = isFolded ? groupCounts.values.reduce(0, +) : Int(folder.count())
+        let n = groupBy == .tags && groupsApply ? tagItemCount : (isFolded ? groupCounts.values.reduce(0, +) : Int(folder.count()))
         status.count = n == 1 ? String(localized: "1 item") : String(localized: "\(n) items")
         let rows = selectedRows
         guard !rows.isEmpty else {
@@ -1103,7 +1130,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         commandBar.redo.isEnabled = um.canRedo
         commandBar.redo.toolTip = um.canRedo ? um.redoMenuItemTitle : String(localized: "Redo")
         let rows = Int(folder?.count() ?? 0)
-        commandBar.selectAll.isEnabled = !pageShown && rows > 0 && selectedRows.count < rows
+        commandBar.selectAll.isEnabled = !pageShown && rows > 0 && selectionRows.count < rows
         commandBar.selectNone.isEnabled = !pageShown && !selectedRows.isEmpty
         commandBar.invertSelection.isEnabled = !pageShown && rows > 0
         commandBar.extensions.isOn = AppSettings.showExtensions
@@ -1570,6 +1597,12 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
     private func endRename(commit: Bool) {
         guard let (row, original) = renaming else { return }
         renaming = nil
+        defer {
+            if pendingTagRegroup {
+                pendingTagRegroup = false
+                DispatchQueue.main.async { [weak self] in self?.regroupTagsWhenReady() }
+            }
+        }
         guard let field = nameField(row, make: false) else { return }
         let newName = field.stringValue.trimmingCharacters(in: .whitespaces)
         Self.plainLabel(field)
@@ -2270,7 +2303,8 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
         let v = FileRowView()
         v.geometry = geometry
-        v.groupTitle = groupTitles[row]
+        v.groupTitle = groupTitles[row].map(groupLabel)
+        v.groupKey = groupTitles[row]
         v.groupCount = groupTitles[row].flatMap { groupCounts[$0] }
         v.groupFolded = foldedRows.contains(row)
         v.striped = AppSettings.alternatingRows && row % 2 == 1
@@ -2323,7 +2357,8 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         switch col {
         case .modified: cell.text = display.date(item.modifiedMs)
         case .created: cell.text = item.createdMs > 0 ? display.date(item.createdMs) : ""
-        case .tags: cell.text = tagsByName[item.name] ?? ""
+        case .tags:
+            cell.text = folder.childPath(row: UInt32(row)).flatMap { tagsByPath[$0] }?.joined(separator: ", ") ?? ""
         case .git: cell.text = gitByName[item.name] ?? ""
         case .dimensions, .duration, .artist, .album, .title, .camera: cell.text = propsByName[item.name]?[col] ?? ""
         case .folder:
@@ -2489,6 +2524,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
 
     /// A row as it is dragged: its file, or, inside an archive, a promise of the member.
     fileprivate func dragWriter(row: Int) -> NSPasteboardWriting? {
+        if groupBy == .tags, groupsApply, !selectedRows.isEmpty, !selectedRows.contains(row) { return nil }
         if let archive {
             guard let item = folder?.item(row: UInt32(row)) else { return nil }
             return ArchiveDrag.provider(archive.archive, inner: archive.place.child(item.name), isDir: item.isDir)
@@ -2613,7 +2649,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
     func collectionView(_ collectionView: NSCollectionView, viewForSupplementaryElementOfKind kind: NSCollectionView.SupplementaryElementKind, at indexPath: IndexPath) -> NSView {
         let v = collectionView.makeSupplementaryView(ofKind: kind, withIdentifier: GridGroupHeader.id, for: indexPath) as! GridGroupHeader
         let title = gridTitles.indices.contains(indexPath.section) ? gridTitles[indexPath.section] : ""
-        v.title = title
+        v.title = groupLabel(title)
         v.count = groupCounts[title]
         v.folded = collapsedGroups.contains(title)
         v.onClick = { [weak self] in self?.toggleGroup(title) }
@@ -2990,7 +3026,7 @@ extension FileListController {
     func arrange(_ folder: Folder) {
         let column = groupBy.column?.sort ?? sortKey.sort
         let first = [.date, .name].contains(groupBy) ? false : foldersFirst
-        let asc = groupBy == .date ? false : (groupBy == .none ? ascending : (groupBy.column == sortKey ? ascending : groupBy.column?.startsAscending ?? true))
+        let asc = groupBy == .date ? false : ([.none, .tags].contains(groupBy) ? ascending : (groupBy.column == sortKey ? ascending : groupBy.column?.startsAscending ?? true))
         // a grouped list sorts each group's items by the column picked, when it is another one
         let within = groupBy.column.flatMap { $0 == sortKey ? nil : sortKey.sort }
         // by size, the folders go by the sizes worked out for them, those not counted yet last (issue 1348)
@@ -3004,6 +3040,14 @@ extension FileListController {
         }
         folder.arrange(column: column, ascending: asc, foldersFirst: first, showHidden: showHidden, filter: filter,
             thenColumn: within, thenAscending: ascending)
+        tagGroupKeys = []
+        if groupBy == .tags, groupsApply {
+            let paths = (0..<folder.count()).map { folder.childPath(row: $0) ?? "" }
+            tagItemCount = Set(paths).count
+            let groups = TagGrouping.groups(paths: paths, tags: tagsByPath, preferred: TagStore.all.map(\.name))
+            folder.projectRows(rows: groups.flatMap(\.rows))
+            tagGroupKeys = groups.flatMap { group in Array(repeating: group.key, count: group.rows.count) }
+        }
         foldGroups(folder)
         // the header marks the column picked (the one sorting inside the groups, when grouped)
         header.sortKey = within == nil ? (groupBy.column ?? sortKey) : sortKey
@@ -3027,7 +3071,7 @@ extension FileListController {
         var last: String?
         for r in 0..<folder.count() {
             guard let item = folder.item(row: r) else { continue }
-            let t = Grouping.title(item, by: groupBy, display: display)
+            let t = groupKey(item, row: Int(r))
             if t != last {
                 groupTitles[Int(r)] = t
                 if collapsedGroups.contains(t) { foldedRows.insert(Int(r)) }
@@ -3055,6 +3099,12 @@ extension FileListController {
     }
 
     // MARK: folding groups
+
+    private func groupKey(_ item: FileItem, row: Int) -> String {
+        groupBy == .tags && tagGroupKeys.indices.contains(row) ? tagGroupKeys[row] : Grouping.title(item, by: groupBy, display: display)
+    }
+
+    private func groupLabel(_ key: String) -> String { groupBy == .tags ? TagGrouping.title(key) : key }
 
     /// Whether the folder is shown in groups (the "all groups" button and key apply).
     var groupsApply: Bool { groupBy != .none && (viewMode == .details || viewMode.isGrid) }
@@ -3086,33 +3136,57 @@ extension FileListController {
         var last: String?
         for r in 0..<folder.count() {
             guard let item = folder.item(row: r) else { continue }
-            let t = Grouping.title(item, by: groupBy, display: display)
+            let t = groupKey(item, row: Int(r))
             groupCounts[t, default: 0] += 1
             if t == last, collapsedGroups.contains(t) { drop.append(r) }
             last = t
         }
         if !drop.isEmpty {
             folder.fold(rows: drop)
+            if groupBy == .tags {
+                let removed = Set(drop.map(Int.init))
+                tagGroupKeys = tagGroupKeys.enumerated().filter { !removed.contains($0.offset) }.map(\.element)
+            }
             isFolded = true
         }
     }
 
     /// Tags and Git states for the folder, read off the main thread when their columns are on.
+    private func regroupTagsWhenReady() {
+        // Metadata can finish while a name is being edited; its row must stay put.
+        if isRenaming { pendingTagRegroup = true }
+        else { rearrange() }
+    }
+
+    @objc private func tagsChanged() {
+        if let url, groupBy == .tags || AppSettings.showsColumn(.tags) { loadColumnData(url) }
+    }
+
     func loadColumnData(_ dir: URL) {
-        tagsByName = [:]
+        columnLoadID += 1
+        let loadID = columnLoadID
         gitByName = [:]
         propsByName = [:]
-        guard archive == nil else { return }
-        let wantTags = AppSettings.showsColumn(.tags), wantGit = AppSettings.showsColumn(.git)
+        guard archive == nil, let listing = folder else { return }
+        let wantTags = AppSettings.showsColumn(.tags) || groupBy == .tags, wantGit = AppSettings.showsColumn(.git)
         let props = ListColumn.optional.filter { $0.isProperty && AppSettings.showsColumn($0) }
         guard wantTags || wantGit || !props.isEmpty else { return }
         DispatchQueue.global(qos: .utility).async {
-            var tags: [String: String] = [:]
+            var tags: [String: [String]] = [:]
             if wantTags {
-                let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
-                for n in names {
-                    if let t = try? dir.appendingPathComponent(n).resourceValues(forKeys: [.tagNamesKey]).tagNames, !t.isEmpty {
-                        tags[n] = t.joined(separator: ", ")
+                for path in listing.paths() {
+                    if let t = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.tagNamesKey]).tagNames, !t.isEmpty {
+                        tags[path] = t
+                    }
+                }
+                let loadedTags = tags
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { [weak self] in
+                        guard let self, self.columnLoadID == loadID, self.folder === listing else { return }
+                        self.tagsByPath = loadedTags
+                        if self.groupBy == .tags {
+                            self.regroupTagsWhenReady()
+                        } else if self.viewMode == .details { self.table.reloadData() }
                     }
                 }
             }
@@ -3120,11 +3194,12 @@ extension FileListController {
             let found = props.isEmpty ? [:] : SpotlightProps.read(dir, props)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { [weak self] in
-                    guard let self, self.url?.standardizedFileURL == dir.standardizedFileURL else { return }
-                    self.tagsByName = tags
+                    guard let self, self.columnLoadID == loadID, self.folder === listing,
+                          self.url?.standardizedFileURL == dir.standardizedFileURL else { return }
                     self.gitByName = git
                     self.propsByName = found
-                    if self.viewMode == .details { self.table.reloadData() }
+                    if self.groupBy == .tags && self.isRenaming { self.pendingTagRegroup = true }
+                    else if self.viewMode == .details { self.table.reloadData() }
                 }
             }
         }

@@ -1,5 +1,9 @@
 import AppKit
 
+extension Notification.Name {
+    static let rfTagsChanged = Notification.Name("rfTagsChanged")
+}
+
 /// Tags (settings_view.rs `tags`): Finder's own tags, which every Mac app shares. rustyfiles
 /// keeps the list it offers (names and colours), finds tagged files with Spotlight, and renames
 /// or deletes a tag on every file that has it.
@@ -64,6 +68,11 @@ enum TagStore {
             try? (u as NSURL).setResourceValue(tags, forKey: .tagNamesKey)
             u.removeAllCachedResourceValues()
         }
+        notifyFilesChanged()
+    }
+
+    nonisolated static func notifyFilesChanged() {
+        DispatchQueue.main.async { NotificationCenter.default.post(name: .rfTagsChanged, object: nil) }
     }
 
     static func rename(_ i: Int) {

@@ -164,11 +164,14 @@ enum MenuActions {
             let name = tag.name
             let all = !current.isEmpty && current.allSatisfy { $0.contains(name) }
             let item = b.add(name, checked: all) {
-                for u in urls {
-                    var tags = (try? u.resourceValues(forKeys: [.tagNamesKey]).tagNames) ?? []
-                    tags.removeAll { $0 == name }
-                    if !all { tags.append(name) }
-                    try? (u as NSURL).setResourceValue(tags, forKey: .tagNamesKey)
+                DispatchQueue.global(qos: .userInitiated).async {
+                    for u in urls {
+                        var tags = (try? u.resourceValues(forKeys: [.tagNamesKey]).tagNames) ?? []
+                        tags.removeAll { $0 == name }
+                        if !all { tags.append(name) }
+                        try? (u as NSURL).setResourceValue(tags, forKey: .tagNamesKey)
+                    }
+                    TagStore.notifyFilesChanged()
                 }
             }
             item.image = TagStore.dot(TagStore.color(tag.color))

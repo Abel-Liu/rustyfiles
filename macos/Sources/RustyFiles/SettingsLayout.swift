@@ -30,7 +30,7 @@ extension AppSettings {
     }
 
     enum GroupBy: String, CaseIterable {
-        case none, type, date, size, name
+        case none, type, date, size, name, tags
 
         var title: String {
             switch self {
@@ -39,13 +39,14 @@ extension AppSettings {
             case .date: String(localized: "Date modified")
             case .size: String(localized: "Size")
             case .name: String(localized: "Name")
+            case .tags: String(localized: "Tags")
             }
         }
 
         /// The sort a grouping needs so its groups are whole.
         var column: ListColumn? {
             switch self {
-            case .none: nil
+            case .none, .tags: nil
             case .type: .type
             case .date: .modified
             case .size: .size
@@ -168,7 +169,7 @@ enum Grouping {
     static func title(_ item: FileItem, by: AppSettings.GroupBy, display: ItemDisplay) -> String {
         let folder = item.isDir && !display.isPackage(item)
         switch by {
-        case .none: return ""
+        case .none, .tags: return ""
         case .type: return folder ? String(localized: "File folder") : display.kind(item)
         case .name:
             guard let c = item.name.uppercased().first else { return "#" }

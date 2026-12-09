@@ -176,6 +176,13 @@ impl Folder {
         self.entries.len() as u32
     }
 
+    /// Every entry's path, including those hidden by a filter, for background metadata reads.
+    pub fn paths(&self) -> Vec<String> {
+        self.entries.iter().enumerate().map(|(i, e)| {
+            self.homes.get(i).unwrap_or(&self.path).join(&*e.name).display().to_string()
+        }).collect()
+    }
+
     pub fn item(&self, row: u32) -> Option<FileItem> {
         let i = *self.order.read().unwrap().get(row as usize)?;
         Some(FileItem::from(&self.entries[i as usize]))
@@ -197,6 +204,14 @@ impl Folder {
         let mut order = self.order.write().unwrap();
         let kept: Vec<u32> = order.iter().enumerate().filter(|(r, _)| !drop.contains(&(*r as u32))).map(|(_, &i)| i).collect();
         *order = kept;
+    }
+
+    /// Projects the current rows into groups; one file may appear under several tags.
+    /// Only the display order changes, and `arrange` restores the original filtered listing.
+    pub fn project_rows(&self, rows: Vec<u32>) {
+        let mut order = self.order.write().unwrap();
+        let projected = rows.into_iter().filter_map(|r| order.get(r as usize).copied()).collect();
+        *order = projected;
     }
 
     /// The row an item with this name has now (to keep the selection across a re-sort).
@@ -635,6 +650,29 @@ mod tests {
         let names: Vec<String> = (0..f.count()).map(|r| f.item(r).unwrap().name).collect();
         assert_eq!(names, ["a.dmg", "b.dmg", "c.docx", "d.docx"]);
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn projected_rows_can_repeat_files_without_changing_the_listing() {
+        let d = tempfile_dir("projected");
+        fs::write(d.join("a.txt"), b"a").unwrap();
+        fs::write(d.join("b.txt"), b"b").unwrap();
+        fs::write(d.join(".hidden"), b"h").unwrap();
+        let f = Folder::open(d.display().to_string(), SortColumn::Name, true, false, false).unwrap();
+        f.project_rows(vec![0, 1, 0, 99]);
+        assert_eq!(f.paths().len(), 3, "metadata reads include filtered entries without repeating memberships");
+        assert_eq!(f.count(), 3);
+        assert_eq!(f.child_path(0), f.child_path(2));
+        assert_eq!(f.item(1).unwrap().name, "b.txt");
+        f.fold(vec![0]);
+        assert_eq!(f.item(1).unwrap().name, "a.txt");
+        f.arrange(SortColumn::Name, true, false, false, String::new(), None, true);
+        assert_eq!(f.count(), 2, "arranging removes the repeated display rows");
+        assert_eq!(f.total(), 3, "the source entries are never duplicated");
+        f.arrange(SortColumn::Name, true, false, false, "b".into(), None, true);
+        f.project_rows(vec![0, 0]);
+        assert_eq!(f.item(0).unwrap().name, "b.txt", "projection uses the filtered display order");
+        fs::remove_dir_all(d).unwrap();
     }
 
     #[test]

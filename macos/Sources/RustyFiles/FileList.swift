@@ -372,6 +372,7 @@ final class FileRowView: NSTableRowView, NSViewToolTipOwner {
     /// The first row of a group (Settings › Layout › Group by) carries the group's header
     /// above itself, in its top `GroupMetrics.header` points.
     var groupTitle: String? { didSet { needsDisplay = true } }
+    var groupKey: String?
     var groupCount: Int?
     /// The group is folded: the row is its header alone.
     var groupFolded = false
@@ -621,7 +622,7 @@ final class FileTableView: NSTableView, NSServicesMenuRequestor {
         if r >= 0, let rv = rowView(atRow: r, makeIfNecessary: false) as? FileRowView, let title = rv.groupTitle,
             p.y - rect(ofRow: r).minY < GroupMetrics.header
         {
-            list?.toggleGroup(title)
+            list?.toggleGroup(rv.groupKey ?? title)
             return
         }
         if AppSettings.selectionBoxes, r >= 0, let cell = view(atColumn: 0, row: r, makeIfNecessary: false) as? NameCellView,
