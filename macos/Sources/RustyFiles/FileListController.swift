@@ -253,7 +253,9 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         [commandBar, header, scroll, tileScroll, status, message, previewPane, previewHandle, shelfPane].forEach(card.addSubview)
         for col in millerLeft + [millerNext] {
             col.isHidden = true
-            col.icon = { [weak self] item, path in self?.display.icon(item, path: path) ?? NSImage() }
+            col.icon = { [weak self, weak col] item, path in
+                self?.display.icon(item, path: path) { [weak col] _ in col?.documentView?.needsDisplay = true } ?? NSImage()
+            }
             col.onOpenFolder = { [weak self] u in (self?.onColumnFolder ?? self?.onOpenFolder)?(u) }
             col.onPick = { [weak self] u in (self?.onColumnFile ?? self?.onReveal)?(u) }
             col.onMenu = { [weak self] u, isDir, isPackage in self?.sideColumnMenu(u, isDir: isDir, isPackage: isPackage) }
@@ -2297,7 +2299,12 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
             cell.textField?.stringValue = display.name(item)
             cell.textField?.textColor = Palette.of(tableView).text
             if renaming?.row != row, let f = cell.textField { Self.plainLabel(f) }
-            cell.imageView?.image = display.icon(item, path: folder.childPath(row: UInt32(row)) ?? "")
+            let path = folder.childPath(row: UInt32(row)) ?? ""
+            cell.imageView?.image = display.icon(item, path: path) { [weak self, weak cell] image in
+                guard let self, let cell, self.displayedFolder?.childPath(row: UInt32(row)) == path,
+                      self.table.row(for: cell) == row else { return }
+                cell.imageView?.image = image
+            }
             cell.alphaValue = faded(item, row: row) ? 0.5 : 1
             return cell
         }
@@ -2740,7 +2747,10 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
             tile.picture.image = thumb
             tile.isThumbnail = true
         } else {
-            tile.picture.image = display.icon(entry, path: path)
+            tile.picture.image = display.icon(entry, path: path) { [weak item] image in
+                guard let item, item.path == path, !item.tile.isThumbnail else { return }
+                item.tile.picture.image = image
+            }
             tile.isThumbnail = false
             if !entry.isDir && AppSettings.showThumbnails && archive == nil {
                 let scale = collectionView.window?.backingScaleFactor ?? 2

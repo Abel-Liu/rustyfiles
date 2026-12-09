@@ -324,7 +324,7 @@ enum SelfTest {
                             ArchiveDrag.current = nil
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                                 check(fm.fileExists(atPath: d.appendingPathComponent("inner/note.txt").path), "a folder dragged out of an archive arrives whole")
-                                unreadable(root) { links(root) { inside(root) { finish(root) } } }
+                                unreadable(root) { links(root) { inside(root) { aliasIcons(root) { finish(root) } } } }
                             }
                         }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
@@ -424,6 +424,58 @@ enum SelfTest {
                 _ = hdiutil(["detach", volume.path])
                 done()
             }
+        }
+    }
+
+    private static func aliasIcons(_ root: URL, then done: @escaping () -> Void) {
+        Task { @MainActor in
+            do {
+                let display = ItemDisplay()
+                let document = root.appendingPathComponent("icon-target.txt")
+                try "icon".write(to: document, atomically: true, encoding: .utf8)
+                let targets = [root, URL(fileURLWithPath: "/System/Applications/TextEdit.app"), document]
+                var fixtures: [(FileItem, URL, NSImage)] = []
+                for (index, target) in targets.enumerated() {
+                    let alias = root.appendingPathComponent("icon-alias-\(index)")
+                    let bookmark = try target.bookmarkData(options: .suitableForBookmarkFile, includingResourceValuesForKeys: nil, relativeTo: nil)
+                    try URL.writeBookmarkData(bookmark, to: alias)
+                    let folder = try Folder.open(path: root.path, column: .name, ascending: true, foldersFirst: true, showHidden: false)
+                    guard let row = folder.rowOf(name: alias.lastPathComponent), let item = folder.item(row: row) else {
+                        check(false, "the alias icon fixture is listed")
+                        return done()
+                    }
+                    fixtures.append((item, alias, NSWorkspace.shared.icon(forFile: alias.path)))
+                }
+                var callbacks = 0
+                for (item, alias, expected) in fixtures {
+                    for _ in 0..<2 {
+                        _ = display.icon(item, path: alias.path) { image in
+                            check(Thread.isMainThread, "alias icon callbacks run on the window's thread")
+                            check(image.tiffRepresentation == expected.tiffRepresentation, "alias callbacks deliver the correct target icon")
+                            callbacks += 1
+                        }
+                    }
+                }
+                // Repeated paints must eventually show each target, even though all aliases have no extension.
+                var matched = false
+                for _ in 0..<100 {
+                    matched = fixtures.allSatisfy { item, alias, expected in
+                        display.icon(item, path: alias.path).tiffRepresentation == expected.tiffRepresentation
+                    }
+                    if matched { break }
+                    try await Task.sleep(nanoseconds: 50_000_000)
+                }
+                check(matched, "folder, app and document aliases show their own system icons")
+                check(callbacks == fixtures.count * 2, "concurrent requests for an alias all receive its icon")
+                let images = fixtures.map { display.icon($0.0, path: $0.1.path) }
+                check(images[0] !== images[1] && images[1] !== images[2], "extensionless aliases do not share the extension icon cache")
+                check(fixtures.enumerated().allSatisfy { index, fixture in
+                    display.icon(fixture.0, path: fixture.1.path) === images[index]
+                }, "loaded alias icons are cached per file")
+            } catch {
+                check(false, "alias icon fixtures load: \(error)")
+            }
+            done()
         }
     }
 

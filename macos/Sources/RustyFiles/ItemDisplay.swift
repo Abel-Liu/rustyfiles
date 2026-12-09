@@ -3,11 +3,21 @@ import UniformTypeIdentifiers
 
 /// What a row shows besides its name. Icons are the system's own (as the Windows app shows the
 /// shell's icons); types, sizes and dates are worded as in the Windows app, sizes and dates by
-/// rf-core itself. Nothing here touches the disk except a package's icon, cached per path.
+/// rf-core itself. Alias metadata and icons are loaded off the window's thread.
 @MainActor
 final class ItemDisplay {
     private var iconByExt: [String: NSImage] = [:]
     private var packageIcons: [String: NSImage] = [:]
+    private final class AliasIcon: NSObject {
+        let image: NSImage?
+        init(_ image: NSImage?) { self.image = image }
+    }
+    private let aliasIcons: NSCache<NSString, AliasIcon> = {
+        let cache = NSCache<NSString, AliasIcon>()
+        cache.countLimit = 4096
+        return cache
+    }()
+    private var pendingAliases: [String: [(NSImage) -> Void]] = [:]
     private lazy var folderIcon = NSWorkspace.shared.icon(for: .folder)
 
     /// Extension from the name (the core leaves it empty for folders, but a package's matters).
@@ -50,7 +60,7 @@ final class ItemDisplay {
         item.isDir && Self.isPackageDirectory(named: item.name)
     }
 
-    func icon(_ item: FileItem, path: String) -> NSImage {
+    func icon(_ item: FileItem, path: String, loaded: ((NSImage) -> Void)? = nil) -> NSImage {
         if isPackage(item) {
             if let cached = packageIcons[path] { return cached }
             let image = NSWorkspace.shared.icon(forFile: path)
@@ -58,6 +68,29 @@ final class ItemDisplay {
             return image
         }
         if item.isDir { return folderIcon }
+        // Finder aliases can have any extension; only the file's metadata identifies them.
+        // Include its version so replacing an alias at the same path refreshes its icon.
+        let key = "\(item.modifiedMs):\(item.size):\(path)"
+        if let cached = aliasIcons.object(forKey: key as NSString) {
+            if let image = cached.image { return image }
+        } else if !path.isEmpty {
+            if pendingAliases[key] != nil {
+                if let loaded { pendingAliases[key]?.append(loaded) }
+            } else {
+                pendingAliases[key] = loaded.map { [$0] } ?? []
+                Task.detached(priority: .userInitiated) { [weak self] in
+                    let url = URL(fileURLWithPath: path)
+                    let isAlias = (try? url.resourceValues(forKeys: [.isAliasFileKey]).isAliasFile) == true
+                    let image = isAlias ? NSWorkspace.shared.icon(forFile: path) : nil
+                    await MainActor.run { [weak self] in
+                        guard let self else { return }
+                        self.aliasIcons.setObject(AliasIcon(image), forKey: key as NSString)
+                        let waiting = self.pendingAliases.removeValue(forKey: key) ?? []
+                        if let image { waiting.forEach { $0(image) } }
+                    }
+                }
+            }
+        }
         if let cached = iconByExt[item.ext] { return cached }
         let type = item.ext.isEmpty ? UTType.data : (UTType(filenameExtension: item.ext) ?? .data)
         let image = NSWorkspace.shared.icon(for: type)
