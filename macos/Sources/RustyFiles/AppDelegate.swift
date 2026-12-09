@@ -236,7 +236,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !AppSettings.keepRunning }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { openWindow(at: home) }
+        if !flag {
+            if controllers.isEmpty { openAtStart() } else { openWindow(at: home) }
+        }
         return true
     }
 
