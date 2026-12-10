@@ -3,10 +3,13 @@ import Quartz
 
 // MARK: - command bar
 
-/// The bar at the top of the content card (workspace.rs `command_bar`): New ▾ | cut, copy,
+/// The bar at the top of the content card: back, forward, up | New ▾ | cut, copy,
 /// paste, rename, share, delete, properties … filter, sort ▾, view ▾ | preview pane.
 @MainActor
 final class CommandBarView: FlippedView {
+    let back = IconButton(icon: "arrow-left", size: NSSize(width: 36, height: 32), tooltip: String(localized: "Back"))
+    let forward = IconButton(icon: "arrow-right", size: NSSize(width: 36, height: 32), tooltip: String(localized: "Forward"))
+    let up = IconButton(icon: "arrow-up", size: NSSize(width: 36, height: 32), tooltip: String(localized: "Up"))
     let new = IconButton(icon: "circle-plus", size: NSSize(width: 0, height: 32), tooltip: String(localized: "New"))
     let cut = IconButton(icon: "scissors", size: NSSize(width: 36, height: 32), tooltip: String(localized: "Cut"))
     let copy = IconButton(icon: "copy", size: NSSize(width: 36, height: 32), tooltip: String(localized: "Copy"))
@@ -50,6 +53,7 @@ final class CommandBarView: FlippedView {
         }
         needsLayout = true
     }
+    private let sepNavigation = Divider()
     private let sepLeft = Divider()
     private let sepRight = Divider()
 
@@ -59,7 +63,7 @@ final class CommandBarView: FlippedView {
         new.chevron = true
         sort.chevron = true
         view.chevron = true
-        [new, sepLeft, newFolder, cut, copy, paste, rename, share, delete, properties, terminal, hiddenItems, refresh,
+        [back, forward, up, sepNavigation, new, sepLeft, newFolder, cut, copy, paste, rename, share, delete, properties, terminal, hiddenItems, refresh,
          undo, redo, selectAll, selectNone, invertSelection, extensions, dualPane, shelf, groups, filter, sort, view, sepRight, preview]
             .forEach(addSubview)
     }
@@ -116,7 +120,18 @@ final class CommandBarView: FlippedView {
             place(groups, r, 36)
         }
         var x: CGFloat = 8
-        if shows(.new) {
+        if x + 112 <= r - 8 {
+            for b in [back, forward, up] {
+                place(b, x, 36)
+                x += 36 + 2
+            }
+            if shows(.new), x + 13 + new.intrinsicContentSize.width <= r - 8 {
+                x += 4
+                place(sepNavigation, x, 1, 20)
+                x += 1 + 4 + 2
+            }
+        }
+        if shows(.new), x + new.intrinsicContentSize.width <= r - 8 {
             place(new, x, new.intrinsicContentSize.width)
             x += new.frame.width + 2 + 4
             place(sepLeft, x, 1, 20)

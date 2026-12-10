@@ -82,7 +82,8 @@ enum Draw {
         ctx.beginTransparencyLayer(in: r, auxiliaryInfo: nil)
         image.draw(in: r, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         color.setFill()
-        r.fill(using: .sourceAtop)
+        // Keep the tint's opacity: source-atop leaves disabled icons fully opaque.
+        r.fill(using: .sourceIn)
         ctx.endTransparencyLayer()
         ctx.restoreGState()
     }

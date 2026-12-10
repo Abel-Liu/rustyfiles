@@ -571,6 +571,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         l.onDiskUsage = { url in pane { $0.navigate(to: BrowserTab.diskUsageURL(url)) }() }
         l.onOpenDiskImage = { url in pane { $0.openDiskImage(url) }() }
         l.onBack = pane { $0.goBack(nil) }
+        l.commandBar.back.action = { [weak l] _ in l?.onBack?() }
+        l.commandBar.forward.action = { _ in pane { $0.goForward(nil) }() }
+        l.commandBar.up.action = { [weak l] _ in l?.onGoUp?() }
         l.onSwipe = { back in pane { back ? $0.goBack(nil) : $0.goForward(nil) }() }
         l.canSwipe = { [weak self] back in
             guard let self, let t = right ? self.tabs[self.active].right : self.tabs[self.active] else { return false }
@@ -1368,6 +1371,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 
     private func updateChrome() {
         if dual && AppSettings.dualPanePaths { root.needsLayout = true }
+        for (t, l) in panes {
+            l.commandBar.back.isEnabled = !t.back.isEmpty
+            l.commandBar.forward.isEnabled = !t.forward.isEmpty
+            l.commandBar.up.isEnabled = !t.isHome && (t.isSettings || t.tagName != nil || t.smartFolder != nil || t.searchSpec != nil || t.diskRoot != nil || t.url.path != "/")
+        }
         navBar.back.isEnabled = !tab.back.isEmpty
         navBar.forward.isEnabled = !tab.forward.isEmpty
         navBar.up.isEnabled = !tab.isHome && (tab.isSettings || tab.tagName != nil || tab.smartFolder != nil || tab.searchSpec != nil || tab.diskRoot != nil || tab.url.path != "/")

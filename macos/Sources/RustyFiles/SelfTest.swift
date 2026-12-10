@@ -18,6 +18,7 @@ enum SelfTest {
     }
 
     static func run() {
+        iconOpacity()
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("rf-selftest-\(UUID().uuidString)")
         let a = root.appendingPathComponent("a"), b = root.appendingPathComponent("b")
@@ -424,6 +425,28 @@ enum SelfTest {
                 _ = hdiutil(["detach", volume.path])
                 done()
             }
+        }
+    }
+
+    private static func iconOpacity() {
+        let icon = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in
+            NSColor.black.setFill()
+            rect.fill()
+            return true
+        }
+        for color in [NSColor.black, .white] {
+            guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 16, pixelsHigh: 16,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else {
+                check(false, "the icon opacity fixture allocates")
+                continue
+            }
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+            Draw.image(icon, in: NSRect(x: 0, y: 0, width: 16, height: 16), color: color.withAlphaComponent(0.25))
+            NSGraphicsContext.restoreGraphicsState()
+            check(bitmap.colorAt(x: 8, y: 8).map { abs($0.alphaComponent - 0.25) < 0.02 } == true,
+                  "disabled icon tints keep their opacity in light and dark colours")
         }
     }
 
