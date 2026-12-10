@@ -2013,6 +2013,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         b.separator()
         if archive == nil {
             b.add(String(localized: "Move to Trash"), "trash") { [weak self] in self?.trashSelected() }
+            b.add(String(localized: "Delete Immediately…"), "eraser") { [weak self] in self?.deleteImmediately(urls) }
             b.separator()
         }
 
@@ -2023,7 +2024,6 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         // the commands seldom needed come with ⌥ or ⇧ held, as Windows' extended ones with Shift
         if archive == nil, !NSEvent.modifierFlags.intersection([.option, .shift]).isEmpty {
             b.add(String(localized: "Programs using it"), "lock") { [weak self] in Lockers.show(urls, window: self?.card.window) }
-            b.add(String(localized: "Delete Immediately…"), "eraser") { [weak self] in self?.deleteImmediately(urls) }
         }
         if archive == nil { b.add(String(localized: "Add to shelf"), "archive-restore", key: "s", mods: [.command, .shift]) { [weak self] in self?.addToShelf() } }
         b.add(String(localized: "Make alias"), "link") { [weak self] in
