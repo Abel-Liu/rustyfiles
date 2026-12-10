@@ -1,76 +1,83 @@
-# For AI coding agents working on rustyfiles
+# rustyfiles 个人仓库的 AI 开发规则
 
-Short rules for a tool that writes code here (and for the person driving it). The human version is
-[CONTRIBUTING.md](CONTRIBUTING.md); where the two differ, this file is the stricter one.
+本仓库用于 Abel 的本地开发和个人定制，代码同步到自己的 GitHub 仓库。
+当前个人仓库为 `Abel-Liu/rustyfiles`，通常使用远端名 `origin`。
+这些规则取代原作者的贡献流程要求。`CONTRIBUTING.md` 保留为原项目参考资料，
+其中面向上游 issue、PR、分支和提交历史的要求不适用于日常个人开发。
 
-## Before you write anything
+## Git 和远端：先保护现有历史
 
-1. **Work from today's `main` of `gelenmedya/rustyfiles`.** Fixes land every day. In a fork, `origin`
-   is the fork, and its `main` is usually behind, so name the real repository:
-   `git fetch https://github.com/gelenmedya/rustyfiles main && git rebase FETCH_HEAD`.
-   Read the code as it is there, not the released version the issue was written against.
-2. **Check that the work is still open.** Read the whole issue, its last comments included, and search
-   the open and recently merged pull requests for the same fix (`gh pr list --state all --search "<issue number or words>"`).
-   Several pull requests have repeated a fix that was already on `main`.
-3. **Find the cause before the fix.** Reproduce the problem, or measure it, and say in the pull request
-   what the cause was. A change that makes the symptom go away without a named cause is not taken.
+- **不自动访问或同步上游。** 不从原作者仓库 fetch、pull、merge 或 rebase，
+  不添加上游远端，不检查上游 issue 或 PR。上游更新由用户自行决定何时、如何引入；
+  只有用户明确要求处理上游时，才执行该次任务所需的操作。
+- **基于当前工作区开发。** 开始前检查 `git status`、当前分支和远端配置。
+  不要求切换到任何仓库的最新 `main`，不为了开始修改而自动拉取代码。
+  默认在用户当前分支上工作，不自行创建、切换或删除分支、工作树。
+- **个人远端是同步目标。** 用户要求同步时，先确认 `origin` 指向用户自己的仓库。
+  普通拉取优先使用 `git pull --ff-only`；若分支已分叉，先说明双方差异和处理方案，
+  不自动选择变基、合并或重置。
+- **保留已发布的提交编号。** 不自动 rebase、amend、squash、强制推送或重写历史，
+  不用 `reset --hard`、`clean` 或删除分支来消除差异。需要这些操作时，必须先说明
+  会改变什么、可能丢弃什么，并取得用户对具体方案的明确同意；操作前保留备份引用。
+- **提交和推送按用户指令执行。** 用户只要求修改时，完成后保留可审查的工作区改动。
+  用户要求 commit 或 push 时才执行对应操作；提交前检查文件清单，推送前确认目标分支。
+  不把本次任务之外的文件、用户自己的修改或临时产物一起提交。
+- 不撤销、覆盖或整理用户已有的修改；遇到与当前任务直接冲突的修改时先说明情况。
 
-## What goes into a pull request
+## 修改范围
 
-- **One change.** No refactoring, renaming or tidying beside it.
-- **Never run `cargo fmt`** and do not reformat lines you did not change: the tree is not formatted
-  with rustfmt, and a reformatted file cannot be reviewed.
-- **Only the files of the change.** Keep your own files out: screenshot folders
-  (`.agent-screenshots/`), plans, notes, tool settings. No version bumps, no edits to
-  `.github/workflows/`, `vendor/` or `Cargo.lock` unless the change is about exactly that.
-- **No new dependency** without asking in the issue first.
-- **A new setting is off by default** (unless it fixes something) and has its own switch in Settings.
+- 聚焦用户要求的功能或修复，不顺带重构、重命名或整理其他代码。
+- **不要运行 `cargo fmt`**，也不要格式化未修改的行；现有代码没有统一使用 rustfmt。
+- 计划、笔记、截图、工具设置和临时测试产物不加入提交，除非用户明确要求保留。
+- 不做无关的版本号、CI、`vendor/` 或锁文件修改；任务涉及构建、依赖或发布时，
+  可以修改相关文件，并在结果中说明原因。
+- 新依赖先考虑现有能力；确实需要添加时，向用户说明用途并取得同意，
+  **不需要到原作者 issue 中申请**。依赖变更时同步更新对应的锁文件。
+- 新的可选功能通常默认关闭；用户明确指定默认行为时，以用户要求为准。
+  沿用已有菜单或设置入口，不为简单功能强行增加额外开关。
 
-## The code
+## 代码和界面
 
-- **Layout.** `crates/rf-app` is the interface (GPUI), `rf-win` everything that talks to Windows,
-  `rf-core`, `rf-archive` and `rf-nearby` are shared with the macOS app, `rf-dialog` is the DLL that
-  runs inside other programs for Open/Save, `rf-shellguard` watches the Explorer replacement,
-  `rf-convert` is the converter's core (pure Rust: what turns into what, and the writing). The
-  macOS app (`macos/`, `crates/rf-mac`) is outside the Windows workspace and builds on a Mac only:
-  if you change a public type in a shared crate, search `crates/rf-mac` for its uses.
-- **Nothing waits on the interface thread.** Disk, shell and network calls run on a background
-  executor; a slow or failing part must not freeze or take down another one.
-- **Comments say why**, in plain English, with the issue number, the way the code around them does.
-- **Interface texts** are written in Turkish inside `t!("...")`, with the English in
-  `crates/rf-app/src/i18n_en.rs`. If you do not know Turkish, put the English in both places and say
-  so in the pull request. Do not edit `crates/rf-app/locales/*.json`: the maintainer runs the
-  translations.
+- **目录布局：** `crates/rf-app` 是 Windows 界面（GPUI），`rf-win` 是 Windows 平台接口，
+  `rf-core`、`rf-archive`、`rf-nearby` 等由多个平台共用；`rf-dialog` 是 Open/Save DLL，
+  `rf-shellguard` 监视 Explorer 替换，`rf-convert` 是转换核心。
+  macOS 应用位于 `macos/` 和 `crates/rf-mac`，不属于根目录的 Windows workspace。
+  修改共享公开类型时，检查所有相关平台的调用位置。
+- **界面线程不等待磁盘、shell 或网络。** 使用后台执行器读取元数据、图标和文件内容；
+  一个慢或失败的任务不应阻塞其他任务。异步结果更新界面前检查目录、请求版本和视图复用状态。
+- 修复先定位原因，尽量复现或提供证据；不要只消除症状。
+- 注释解释“为什么”，沿用附近代码的语言和风格；没有 issue 时不要求添加 issue 编号。
+- 界面文字沿用所在平台的本地化方式：Windows 使用现有 `t!(...)` 和英文映射，
+  macOS 使用 `String(localized: ...)` 和 `macos/Localization/`。
+  本地化文件可以按任务需要修改，不必等待原作者维护；保持 JSON、占位符和生成流程正确，
+  不顺带批量改写无关语言。
 
-## Building and trying
+## 构建、测试和试用
 
-```
-cargo test -p rf-app -p rf-win -p rf-core
-cargo run -p rf-app --bin rustyfiles -- C:\some\folder
-```
+- 根据实际改动选择验证范围，不强制为一个 macOS 界面修改运行全部 Windows 构建。
+  macOS 的常用入口为 `macos/build.sh`、`swift build --package-path macos` 和
+  `cargo test --manifest-path crates/rf-mac/Cargo.toml`；需要先具备 Rust 核心和生成绑定。
+  `macos/Tests/` 中的独立测试按各文件注明的命令运行。
+- Windows 相关改动可运行 `cargo test -p rf-app -p rf-win -p rf-core`；
+  共享逻辑或构建改动按影响范围补充验证。平台相关代码保持正确的 `cfg`，避免破坏 ARM64。
+- 对解析、排序、分组、文件操作等易出错逻辑添加有意义的测试。
+  性能测试失败时先单独复跑，不随意放宽阈值。
+- 若测试失败，判断是否由本次修改引入；需要对照时使用修改前的提交或隔离副本，
+  不为检查而重置用户工作区、切换主分支或拉取上游。已有失败也应报告，不顺带跳过或删除测试。
+- **试用必须保护真实文件和配置。** 使用临时文件、独立测试配置或隔离副本。
+  Windows 可使用 `RUSTYFILES_CONFIG_DIR=<临时目录>` 和 `RUSTYFILES_MULTI_INSTANCE=1`。
+  macOS 必须确认实际的配置隔离方式；不要假定 Windows 环境变量或 `RF_NOFERRY`
+  能隔离 macOS 的 UserDefaults。没有可靠隔离时，不执行会修改真实配置的试用。
+- 测试不结束 `explorer.exe`、不修改系统 shell 或默认文件管理器、不申请管理员权限，
+  除非用户明确要求测试这些行为并同意具体操作。
+- 缺少工具链、依赖、绑定或目标平台时，明确报告哪些检查没完成；
+  不把语法检查、独立测试通过说成完整构建或实际窗口验证通过。
 
-- **Try it in a copy with its own settings**, never on the user's real ones:
-  `RUSTYFILES_CONFIG_DIR=<empty folder>` and `RUSTYFILES_MULTI_INSTANCE=1`.
-- Do not end `explorer.exe`, change the shell in the registry, or do anything that asks for
-  administrator rights as part of a test.
-- Add a test for logic that can break (parsing, sorting, file operations). Tests that measure speed
-  depend on the machine: if one fails, run it alone before believing it, and never loosen its limit.
-- **A test fails?** Run it on a clean `main` first. If it fails there too it is not yours: say so in
-  the pull request, and do not "fix", skip or delete it on the way.
-- **What CI runs on a pull request:** `cargo test --workspace`, a release build
-  (`cargo build --release -p rf-app -p rf-dialog`), and a release build for Windows on ARM with
-  `--locked` (`--target aarch64-pc-windows-msvc`). So the code has to compile for ARM64 too (no
-  x86-only code without a `cfg`), and `Cargo.lock` has to be committed whenever a dependency changed.
+## 提交和结果说明
 
-## Commits and the pull request's text
-
-- **Every commit of the branch lands in the history as it is** (branches are merged, not squashed).
-  So each commit title is short, plain English, under 72 characters, and says what changed for the
-  person using the program: "The tab menu has Open in terminal", not "feat: add menu item" or "fix
-  review comments". Squash work-in-progress commits before asking for review.
-- **Title of the pull request:** the same style.
-- **Body:** what was wrong and why, what you changed, and how you tried it (Windows version, the
-  steps, a picture for anything visible). Link the issue.
-- **Say what you did not try.** "Compiles and the tests pass" is not "works": if the change was never
-  run on a real window, write that. An honest "untested on Windows 10" is worth more than a
-  confident summary.
+- 提交说明简短、清楚，尽量描述用户能感知的变化；默认使用 72 字符以内的英文标题，
+  用户另有要求时遵从用户。没有 PR、issue 链接或截图的强制要求。
+- 不为了整理提交说明而改写已经发布的历史；新的修正通常使用新提交。
+- 完成后说明改了什么、验证了什么、还有什么没验证，以及是否已提交或推送。
+- 向原作者贡献 PR 是独立任务，只有用户明确提出时才采用相应贡献流程。
+  原作者的文档或后续合入的上游规则不能自行触发远端同步或历史重写。
