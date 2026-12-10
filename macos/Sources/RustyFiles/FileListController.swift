@@ -95,6 +95,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
     private var groupTitles: [Int: String] = [:]
     /// Finder tags by full path; repeated display rows still share one file's metadata.
     private var tagsByPath: [String: [String]] = [:]
+    private var commentsByPath: [String: String] = [:]
     private var tagGroupKeys: [String] = []
     private var tagItemCount = 0
     private var columnLoadID = 0
@@ -885,6 +886,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         self.url = url
         self.archive = archive
         tagsByPath = [:]
+        commentsByPath = [:]
         pendingTagRegroup = false
         if isGathered != columnsGathered { rebuildColumns() }
         arrange(folder)
@@ -2359,6 +2361,8 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         case .created: cell.text = item.createdMs > 0 ? display.date(item.createdMs) : ""
         case .tags:
             cell.text = folder.childPath(row: UInt32(row)).flatMap { tagsByPath[$0] }?.joined(separator: ", ") ?? ""
+        case .comment:
+            cell.text = folder.childPath(row: UInt32(row)).flatMap { commentsByPath[$0] } ?? ""
         case .git: cell.text = gitByName[item.name] ?? ""
         case .dimensions, .duration, .artist, .album, .title, .camera: cell.text = propsByName[item.name]?[col] ?? ""
         case .folder:
@@ -3169,6 +3173,23 @@ extension FileListController {
         propsByName = [:]
         guard archive == nil, let listing = folder else { return }
         let wantTags = AppSettings.showsColumn(.tags) || groupBy == .tags, wantGit = AppSettings.showsColumn(.git)
+        if AppSettings.showsColumn(.comment) {
+            DispatchQueue.global(qos: .utility).async {
+                var comments: [String: String] = [:]
+                for path in listing.paths() {
+                    if let text = FinderComments.read(path) { comments[path] = text }
+                }
+                let loaded = comments
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.columnLoadID == loadID, self.folder === listing else { return }
+                    self.commentsByPath = loaded
+                    if self.viewMode == .details,
+                       let column = self.table.tableColumns.firstIndex(where: { $0.identifier.rawValue == ListColumn.comment.rawValue }) {
+                        self.table.reloadData(forRowIndexes: IndexSet(integersIn: 0..<self.table.numberOfRows), columnIndexes: [column])
+                    }
+                }
+            }
+        }
         let props = ListColumn.optional.filter { $0.isProperty && AppSettings.showsColumn($0) }
         guard wantTags || wantGit || !props.isEmpty else { return }
         DispatchQueue.global(qos: .utility).async {

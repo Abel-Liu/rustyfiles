@@ -154,7 +154,7 @@ final class CommandBarView: FlippedView {
 /// The details columns, in the Windows app's default order and widths (folder_view.rs,
 /// settings.rs): Name (flex) · Date modified 150 · Type 150 · Size 100, right-aligned.
 enum ListColumn: String, CaseIterable {
-    case name, modified, created, type, size, tags, git
+    case name, modified, created, type, size, tags, git, comment
     /// Where each item is: only in listings gathered from many folders (a search, a tag).
     case folder
     /// More columns (Windows' "More columns…", prop_chooser.rs): the file's own properties,
@@ -162,7 +162,7 @@ enum ListColumn: String, CaseIterable {
     case dimensions, duration, artist, album, title, camera
 
     /// The columns that can be turned on or off (Settings › Layout › Details columns).
-    static let optional: [ListColumn] = [.modified, .created, .type, .size, .tags, .git, .dimensions, .duration, .artist, .album, .title, .camera]
+    static let optional: [ListColumn] = [.modified, .created, .type, .size, .tags, .git, .comment, .dimensions, .duration, .artist, .album, .title, .camera]
 
     /// The Spotlight properties.
     var isProperty: Bool { [.dimensions, .duration, .artist, .album, .title, .camera].contains(self) }
@@ -176,6 +176,7 @@ enum ListColumn: String, CaseIterable {
         case .created: String(localized: "Date created")
         case .tags: String(localized: "Tags")
         case .git: String(localized: "Git status")
+        case .comment: String(localized: "Comments")
         case .folder: String(localized: "Folder")
         case .dimensions: String(localized: "Dimensions")
         case .duration: String(localized: "Length")
@@ -194,6 +195,7 @@ enum ListColumn: String, CaseIterable {
         case .tags: 120
         case .git: 100
         case .folder: 240
+        case .comment: 240
         case .dimensions: 110
         case .duration: 80
         case .artist, .album, .title, .camera: 140
@@ -201,11 +203,11 @@ enum ListColumn: String, CaseIterable {
     }
 
     /// Tags, Git status and the properties are shown, not sorted by.
-    var sortable: Bool { self != .tags && self != .git && self != .folder && !isProperty }
+    var sortable: Bool { self != .tags && self != .git && self != .folder && self != .comment && !isProperty }
 
     var sort: SortColumn {
         switch self {
-        case .name, .tags, .git, .folder, .dimensions, .duration, .artist, .album, .title, .camera: .name
+        case .name, .tags, .git, .folder, .comment, .dimensions, .duration, .artist, .album, .title, .camera: .name
         case .modified: .modified
         case .created: .created
         case .type: .kind
