@@ -2011,6 +2011,10 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         if hasFiles { b.sub(String(localized: "Open with"), "layout-grid") { MenuActions.openWithMenu(urls, $0) } }
         b.add(String(localized: "Quick Look"), "eye", key: " ", mods: []) { [weak self] in self?.toggleQuickLook() }
         b.separator()
+        if archive == nil {
+            b.add(String(localized: "Move to Trash"), "trash") { [weak self] in self?.trashSelected() }
+            b.separator()
+        }
 
         if items.count > 1 && archive == nil {
             b.add(String(localized: "Bulk rename…"), "pencil-line", key: String(Character(UnicodeScalar(NSF2FunctionKey)!)), mods: []) { [weak self] in self?.bulkRename() }
