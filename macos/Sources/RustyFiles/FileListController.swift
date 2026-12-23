@@ -1596,6 +1596,20 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         field.delegate = nil
     }
 
+    var onRenamed: ((URL, RenameRefresh) -> Void)?
+
+    private func renameItem(_ from: URL, to name: String, in directory: URL) {
+        run { try FileOps.rename(from, to: name) } done: { [weak self] made in
+            FileUndo.shared.record(.moves([(from: made, to: from)]), title: String(localized: "Rename"))
+            guard let self, self.url == directory else { return }
+            if directory.isFileURL {
+                self.onRenamed?(directory, RenameRefresh(oldName: from.lastPathComponent, newName: made.lastPathComponent))
+            } else {
+                self.reloadSelecting([made.lastPathComponent])
+            }
+        }
+    }
+
     private func endRename(commit: Bool) {
         guard let (row, original) = renaming else { return }
         renaming = nil
@@ -1606,7 +1620,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
             }
         }
         guard let field = nameField(row, make: false) else { return }
-        let newName = field.stringValue.trimmingCharacters(in: .whitespaces)
+        let newName = (field.currentEditor()?.string ?? field.stringValue).trimmingCharacters(in: .whitespaces)
         Self.plainLabel(field)
         focus()
         guard commit, !newName.isEmpty, newName != original, let url else {
@@ -1644,20 +1658,14 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
                     let stem = newExt.isEmpty ? newName : (newName as NSString).deletingPathExtension
                     let kept = stem + "." + oldExt
                     if kept != original {
-                        run { try FileOps.rename(from, to: kept) } done: { [weak self] made in
-                            FileUndo.shared.record(.moves([(from: made, to: from)]), title: String(localized: "Rename"))
-                            self?.reloadSelecting([made.lastPathComponent])
-                        }
+                        renameItem(from, to: kept, in: url)
                     }
                 }
                 field.stringValue = display.name(original: original)
                 return
             }
         }
-        run { try FileOps.rename(from, to: newName) } done: { [weak self] made in
-            FileUndo.shared.record(.moves([(from: made, to: from)]), title: String(localized: "Rename"))
-            self?.reloadSelecting([made.lastPathComponent])
-        }
+        renameItem(from, to: newName, in: url)
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
