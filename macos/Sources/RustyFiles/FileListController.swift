@@ -2012,6 +2012,10 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         b.add(String(localized: "Quick Look"), "eye", key: " ", mods: []) { [weak self] in self?.toggleQuickLook() }
         b.separator()
         if archive == nil {
+            b.add(String(localized: "Cut"), "scissors", key: "x") { [weak self] in self?.cutItems() }
+            b.add(String(localized: "Copy"), "copy", key: "c") { [weak self] in self?.copyItems() }
+            b.add(String(localized: "Paste"), "clipboard-paste", key: "v", enabled: Clipboard.hasFiles) { [weak self] in self?.pasteItems(into: singleDir ? urls.first : nil) }
+            b.add(String(localized: "Rename"), "text-cursor-input", enabled: !items.isEmpty) { [weak self] in self?.beginRename() }
             b.add(String(localized: "Move to Trash"), "trash") { [weak self] in self?.trashSelected() }
             b.add(String(localized: "Delete Immediately…"), "eraser") { [weak self] in self?.deleteImmediately(urls) }
             b.separator()
