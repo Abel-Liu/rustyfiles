@@ -1722,29 +1722,33 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         return URL(fileURLWithPath: path, isDirectory: true)
     }
 
+    private var openRequest = 0
+
     func openSelected() {
+        openRequest &+= 1
         guard let folder else { return }
         let rows = selectedRows
         var files: [URL] = []
         for row in rows {
             guard let item = folder.item(row: UInt32(row)), let path = folder.childPath(row: UInt32(row)) else { continue }
-            let u = URL(fileURLWithPath: path)
-            // a Finder smart folder opens as its results, like a folder
-            if archive == nil, rows.count == 1, SmartFolder.isSmartFolder(u) {
-                onOpenFolder?(SmartFolder.url(u))
-                continue
+            let u = URL(fileURLWithPath: path, isDirectory: item.isDir)
+            if archive == nil, rows.count == 1, item.link || !item.isDir {
+                let request = openRequest
+                Task.detached(priority: .userInitiated) { [weak self] in
+                    let result = Result { try FileAlias.destination(u, symbolic: item.link) }
+                    await MainActor.run { [weak self] in
+                        guard let self, self.openRequest == request, self.folder === folder,
+                              self.selectedRows == rows, folder.childPath(row: UInt32(row)) == path else { return }
+                        switch result {
+                        case .failure(let error): self.onError?(error.localizedDescription)
+                        case .success(let target): self.openLocal(target ?? u, directory: target?.hasDirectoryPath ?? false)
+                        }
+                    }
+                }
+                return
             }
             if item.isDir && !display.isPackage(item) {
                 if rows.count == 1 { (AppSettings.foldersInNewTab && archive == nil ? onOpenInNewTab : onOpenFolder)?(u) }
-            } else if archive == nil && rows.count == 1 && AppSettings.archivesAsFolders && isArchive(path: path) {
-                // archives open like folders, as on Windows: here, or in a tab or window of their own
-                switch AppSettings.archivesOpenIn {
-                case "tab": onOpenInNewTab?(u)
-                case "window": onOpenInNewWindow?(u)
-                default: onOpenFolder?(u)
-                }
-            } else if archive == nil && rows.count == 1 && DiskImages.isDiskImage(u) {
-                onOpenDiskImage?(u)
             } else {
                 files.append(u)
             }
@@ -1762,13 +1766,35 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
             } done: { urls in urls.forEach { NSWorkspace.shared.open($0) } }
             return
         }
-        for u in files {
-            // Settings › File types: the user's own app for this kind of file
-            if let app = OpenRules.opener(for: u) {
-                NSWorkspace.shared.open([u], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
-            } else {
-                NSWorkspace.shared.open(u)
+        for u in files { openFile(u) }
+    }
+
+    private func openLocal(_ u: URL, directory: Bool) {
+        if directory {
+            if ItemDisplay.isPackageDirectory(named: u.lastPathComponent) { openFile(u) }
+            else { (AppSettings.foldersInNewTab ? onOpenInNewTab : onOpenFolder)?(u) }
+        } else if SmartFolder.isSmartFolder(u) {
+            onOpenFolder?(SmartFolder.url(u))
+        } else if AppSettings.archivesAsFolders && isArchive(path: u.path) {
+            // archives open like folders, as on Windows: here, or in a tab or window of their own
+            switch AppSettings.archivesOpenIn {
+            case "tab": onOpenInNewTab?(u)
+            case "window": onOpenInNewWindow?(u)
+            default: onOpenFolder?(u)
             }
+        } else if DiskImages.isDiskImage(u) {
+            onOpenDiskImage?(u)
+        } else {
+            openFile(u)
+        }
+    }
+
+    private func openFile(_ u: URL) {
+        // Settings › File types: the user's own app for this kind of file
+        if let app = OpenRules.opener(for: u) {
+            NSWorkspace.shared.open([u], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+        } else {
+            NSWorkspace.shared.open(u)
         }
     }
 
@@ -2341,7 +2367,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
             if renaming?.row != row, let f = cell.textField { Self.plainLabel(f) }
             let path = folder.childPath(row: UInt32(row)) ?? ""
             cell.imageView?.image = display.icon(item, path: path) { [weak self, weak cell] image in
-                guard let self, let cell, self.displayedFolder?.childPath(row: UInt32(row)) == path,
+                guard let self, let cell, self.displayedFolder === folder, folder.childPath(row: UInt32(row)) == path,
                       self.table.row(for: cell) == row else { return }
                 cell.imageView?.image = image
             }
@@ -2372,7 +2398,16 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         case .folder:
             let dir = folder.childPath(row: UInt32(row)).map { ($0 as NSString).deletingLastPathComponent } ?? ""
             cell.text = (dir as NSString).abbreviatingWithTildeInPath
-        case .type: cell.text = display.kind(item)
+        case .type:
+            cell.text = display.kind(item)
+            if archive == nil, !item.link, let path = folder.childPath(row: UInt32(row)) {
+                let icon = display.aliasIcon(item, path: path) { [weak self, weak cell] _ in
+                    guard let self, let cell, self.displayedFolder === folder,
+                          self.table.row(for: cell) == row, folder.childPath(row: UInt32(row)) == path else { return }
+                    cell.text = String(localized: "Alias")
+                }
+                if icon != nil { cell.text = String(localized: "Alias") }
+            }
         case .size:
             if item.isDir && archive != nil {
                 cell.text = ""
@@ -2787,19 +2822,20 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         tile.isSelected = item.isSelected
         tile.detailTip = AppSettings.hoverDetails ? { [weak self] in self?.hoverDetails(row: row) } : nil
         tile.onStripedLine = { [weak self, weak item] in item.map { self?.onStripedLine($0) ?? false } ?? false }
-        if AppSettings.showThumbnails, let thumb = ThumbnailCache.shared.cached(path) {
+        if AppSettings.showThumbnails, !display.isAlias(entry, path: path), let thumb = ThumbnailCache.shared.cached(path) {
             tile.picture.image = thumb
             tile.isThumbnail = true
         } else {
             tile.picture.image = display.icon(entry, path: path) { [weak item] image in
-                guard let item, item.path == path, !item.tile.isThumbnail else { return }
+                guard let item, item.path == path else { return }
+                item.tile.isThumbnail = false
                 item.tile.picture.image = image
             }
             tile.isThumbnail = false
-            if !entry.isDir && AppSettings.showThumbnails && archive == nil {
+            if !entry.isDir && AppSettings.showThumbnails && archive == nil && !display.isAlias(entry, path: path) {
                 let scale = collectionView.window?.backingScaleFactor ?? 2
-                ThumbnailCache.shared.request(path, scale: scale) { [weak item] image in
-                    guard let item, item.path == path else { return }
+                ThumbnailCache.shared.request(path, scale: scale) { [weak self, weak item] image in
+                    guard let self, let item, item.path == path, !self.display.isAlias(entry, path: path) else { return }
                     item.tile.picture.image = image
                     item.tile.isThumbnail = true
                 }

@@ -61,27 +61,77 @@ final class ItemDisplay {
     }
 
     func icon(_ item: FileItem, path: String, loaded: ((NSImage) -> Void)? = nil) -> NSImage {
-        if isPackage(item) {
+        if !item.link && isPackage(item) {
             if let cached = packageIcons[path] { return cached }
             let image = NSWorkspace.shared.icon(forFile: path)
             packageIcons[path] = image
             return image
         }
+
+        if let image = aliasIcon(item, path: path, loaded: loaded) { return image }
         if item.isDir { return folderIcon }
+        if let cached = iconByExt[item.ext] { return cached }
+        let type = item.ext.isEmpty ? UTType.data : (UTType(filenameExtension: item.ext) ?? .data)
+        let image = NSWorkspace.shared.icon(for: type)
+        iconByExt[item.ext] = image
+        return image
+    }
+
+    private func aliasKey(_ item: FileItem, _ path: String) -> String {
+        "\(item.link):\(item.modifiedMs):\(item.size):\(path)"
+    }
+
+    func isAlias(_ item: FileItem, path: String) -> Bool {
+        item.link || aliasIcons.object(forKey: aliasKey(item, path) as NSString)?.image != nil
+    }
+
+    // Finder sometimes supplies a blank document for a bookmark file. Draw the
+    // badge on the target itself so both kinds of link have the same appearance.
+    nonisolated static func badgedIcon(for target: URL) -> NSImage {
+        let base = NSWorkspace.shared.icon(forFile: target.path)
+        return NSImage(size: NSSize(width: 64, height: 64), flipped: false) { rect in
+            base.draw(in: rect)
+            let badge = NSBezierPath(ovalIn: NSRect(x: 1, y: 1, width: 22, height: 22))
+            NSColor.white.setFill()
+            badge.fill()
+            NSColor.black.withAlphaComponent(0.35).setStroke()
+            badge.stroke()
+            let arrow = NSBezierPath()
+            arrow.move(to: NSPoint(x: 7, y: 6))
+            arrow.curve(to: NSPoint(x: 16, y: 17), controlPoint1: NSPoint(x: 7, y: 11), controlPoint2: NSPoint(x: 11, y: 13))
+            arrow.move(to: NSPoint(x: 9, y: 17))
+            arrow.line(to: NSPoint(x: 16, y: 17))
+            arrow.line(to: NSPoint(x: 16, y: 10))
+            arrow.lineWidth = 3
+            NSColor.black.setStroke()
+            arrow.stroke()
+            return true
+        }
+    }
+
+    func aliasIcon(_ item: FileItem, path: String, loaded: ((NSImage) -> Void)?) -> NSImage? {
+        guard !item.isDir || item.link else { return nil }
         // Finder aliases can have any extension; only the file's metadata identifies them.
         // Include its version so replacing an alias at the same path refreshes its icon.
-        let key = "\(item.modifiedMs):\(item.size):\(path)"
+        let key = aliasKey(item, path)
         if let cached = aliasIcons.object(forKey: key as NSString) {
-            if let image = cached.image { return image }
+            return cached.image
         } else if !path.isEmpty {
             if pendingAliases[key] != nil {
                 if let loaded { pendingAliases[key]?.append(loaded) }
             } else {
                 pendingAliases[key] = loaded.map { [$0] } ?? []
                 Task.detached(priority: .userInitiated) { [weak self] in
-                    let url = URL(fileURLWithPath: path)
-                    let isAlias = (try? url.resourceValues(forKeys: [.isAliasFileKey]).isAliasFile) == true
-                    let image = isAlias ? NSWorkspace.shared.icon(forFile: path) : nil
+                    let url = URL(fileURLWithPath: path, isDirectory: item.isDir)
+                    let isAlias = item.link || FileAlias.isAlias(url)
+                    let image: NSImage?
+                    if !isAlias {
+                        image = nil
+                    } else if let target = try? FileAlias.destination(url, symbolic: item.link) {
+                        image = Self.badgedIcon(for: target)
+                    } else {
+                        image = NSWorkspace.shared.icon(forFile: path)
+                    }
                     await MainActor.run { [weak self] in
                         guard let self else { return }
                         self.aliasIcons.setObject(AliasIcon(image), forKey: key as NSString)
@@ -91,16 +141,13 @@ final class ItemDisplay {
                 }
             }
         }
-        if let cached = iconByExt[item.ext] { return cached }
-        let type = item.ext.isEmpty ? UTType.data : (UTType(filenameExtension: item.ext) ?? .data)
-        let image = NSWorkspace.shared.icon(for: type)
-        iconByExt[item.ext] = image
-        return image
+        return nil
     }
 
     /// The Type column, worded as on Windows (icons.rs `type_label_of`): "File folder",
     /// "PDF Document", "XLSX File". An app is "Application".
     func kind(_ item: FileItem) -> String {
+        if item.link { return String(localized: "Alias") }
         if isPackage(item) {
             return ext(item) == "app" ? String(localized: "Application") : String(localized: "\(ext(item).uppercased()) File")
         }

@@ -467,7 +467,7 @@ enum SelfTest {
                         check(false, "the alias icon fixture is listed")
                         return done()
                     }
-                    fixtures.append((item, alias, NSWorkspace.shared.icon(forFile: alias.path)))
+                    fixtures.append((item, alias, ItemDisplay.badgedIcon(for: target)))
                 }
                 var callbacks = 0
                 for (item, alias, expected) in fixtures {
