@@ -7,6 +7,7 @@ final class BrowserTab {
         didSet {
             guard url != oldValue else { return }
             stopDiskScan()
+            renameRefresh = nil
             // A listing and its error belong to the previous URL, not the new title.
             folder = nil
             archive = nil
@@ -31,6 +32,7 @@ final class BrowserTab {
     var archive: ArchiveView?
     var selection: [String] = []
     var scrollY: CGFloat?
+    var renameRefresh: RenameRefresh?
     var loadID = 0
     var loadingDelay: Task<Void, Never>?
 
@@ -584,6 +586,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             self.updateChrome()
         }
         l.onError = { [weak self] text in self?.showError(text) }
+        l.onRenamed = { [weak self, weak l] directory, change in
+            guard let self, let (t, _) = self.panes.first(where: { $0.1 === l && $0.0.url == directory }) else { return }
+            t.renameRefresh = change
+            t.selection = [change.newName]
+            t.scrollY = nil
+            self.load(t)
+        }
         l.onReload = { names, rename in pane { $0.reload(selecting: names, rename: rename) }() }
         l.commandBar.filter.action = { _ in pane { $0.focusSearch(nil) }() }
     }
@@ -1085,6 +1094,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         let pl = listFor(t) ?? list
         let (column, ascending, first, hidden) = (pl.sortKey.sort, pl.ascending, pl.foldersFirst, pl.showHidden)
         if t === tab { updateChrome() }
+        let rename = t.renameRefresh
         Task.detached(priority: .userInitiated) {
             // a place inside an archive is listed from the archive (once; then from memory)
             if let place = ArchivePlace.locate(url) {
@@ -1106,11 +1116,23 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
                 let paths = TagStore.files(tagged: tag)
                 result = .success(Folder.gathered(label: url.absoluteString, paths: paths, column: column, ascending: ascending, foldersFirst: first, showHidden: hidden))
             } else {
-                result = Result { try Folder.open(path: url.path, column: column, ascending: ascending, foldersFirst: first, showHidden: hidden) }
+                func readFolder() throws -> Folder {
+                    try Folder.open(path: url.path, column: column, ascending: ascending, foldersFirst: first, showHidden: hidden)
+                }
+                let initial = Result { try readFolder() }
+                // Some volumes still return the old directory entry just after a move.
+                if let rename, case .success(let folder) = initial,
+                   rename.needsRetry(contains: { folder.rowOf(name: $0) != nil }) {
+                    try? await Task.sleep(for: .milliseconds(150))
+                    result = Result { try readFolder() }
+                } else {
+                    result = initial
+                }
             }
             await MainActor.run { [weak self] in
                 guard let self, t.loadID == id else { return }
                 t.cancelLoadingDelay()
+                t.renameRefresh = nil
                 t.archive = nil
                 switch result {
                 case .success(let f):
@@ -1348,7 +1370,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     /// A watched folder changed: every pane showing it lists it again in place.
     private func folderChanged(_ u: URL) {
         for (t, l) in panes where t.url == u && !t.isPage {
-            if t === tab {
+            if let rename = t.renameRefresh {
+                t.selection = rename.selection(afterSelecting: l.selectedNames)
+                load(t, keepScroll: t.selection != [rename.newName])
+            } else if t === tab {
                 reload()
             } else {
                 if l.url == t.url { t.selection = l.selectedNames }
